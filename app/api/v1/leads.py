@@ -571,11 +571,13 @@ def submit_website_lead(data: PublicLeadIn, request: Request, db: Session = Depe
     db.add(lead)
     db.flush()
 
+    summary_text = f"Website inquiry from {name}" + (f" ({data.project_type.strip()})" if data.project_type else "")
+    if lead.notes:
+        summary_text = f"{summary_text}\n{lead.notes}"
     db.add(LeadInteraction(
         lead_id=lead.id,
-        type="note",
-        summary=f"Website inquiry from {name}" + (f" ({data.project_type.strip()})" if data.project_type else ""),
-        details=lead.notes,
+        type="other",
+        summary=summary_text,
         occurred_at=datetime.now(timezone.utc),
     ))
 
