@@ -524,7 +524,7 @@ def reschedule_booking(
         db,
         [host, *_admins(db), *_watchers(db, meeting)],
         f"Booking rescheduled: {meeting.title}",
-        f"Moved from {_fmt_dt(old, page.timezone)} to {_fmt_dt(new_start, page.timezone)}" + (" by Fuorix." if by_host else " by the invitee."),
+        f"Moved from {_fmt_dt(old, page.timezone)} to {_fmt_dt(new_start, page.timezone)}" + (" by avaialable.com." if by_host else " by the invitee."),
         f"/meetings/{meeting.id}",
     )
     send_confirmation(page, meeting, host, rescheduled=True, attach_ics=not google_ok, by_host=by_host)
@@ -657,7 +657,7 @@ def _send_reminder(db: Session, meeting: MeetingModel, which: str) -> None:
     when = _fmt_dt(meeting.start_at, tz)
     name = page.name if page else meeting.title
     lead_in = "tomorrow" if which == "24h" else "in about an hour"
-    title = f"Reminder: your call with Fuorix is {lead_in}"
+    title = f"Reminder: your call with avaialable.com is {lead_in}"
     link = meeting.location if (meeting.location or "").startswith("http") else None
     manage = manage_url(meeting)
     body = (

@@ -14,20 +14,20 @@ from html import escape
 
 from app.config import get_settings
 
-BRAND = "#001639"
-BRAND_ACCENT = "#3d6a9e"
-BRAND_TINT = "#eaf0f8"
+BRAND = "#111111"
+BRAND_ACCENT = "#404040"
+BRAND_TINT = "#f3f4f6"
 TEXT = "#374151"
 MUTED = "#6b7280"
 FAINT = "#9ca3af"
 LINE = "#e5e7eb"
-SURFACE = "#f0f4f9"
+SURFACE = "#f9fafb"
 
 FONT = "'Segoe UI', -apple-system, BlinkMacSystemFont, Arial, sans-serif"
 
 
 def brand_name() -> str:
-    return get_settings().app_name.replace(" API", "").strip() or "Fuorix"
+    return get_settings().app_name.replace(" API", "").strip() or "avaialable.com"
 
 
 def _header() -> str:

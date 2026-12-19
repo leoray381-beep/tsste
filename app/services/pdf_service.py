@@ -9,7 +9,7 @@ settings = get_settings()
 # White transparent brand mark, shipped with the frontend; optional at runtime
 _LOGO_PATH = Path(__file__).resolve().parents[3] / "frontend" / "public" / "brand-mark.png"
 
-NAVY = (1, 24, 78)
+NAVY = (17, 17, 17)
 GRAY = (110, 118, 130)
 LIGHT = (243, 244, 247)
 
@@ -241,7 +241,7 @@ class _LetterheadPDF(FPDF):
         self.set_xy(39, 22.2)
         self.set_font("helvetica", "", 7.5)
         self.set_text_color(*GRAY)
-        self.cell(80, 4, _txt("  ".join((settings.frontend_url or "fuorix.com").replace("https://", "").replace("http://", "").replace("app.", ""))))
+        self.cell(80, 4, _txt("  ".join((settings.frontend_url or "avaialable.com").replace("https://", "").replace("http://", "").replace("app.", ""))))
 
         # Right-aligned contact lines from COMPANY_DETAILS
         details = [p.strip() for p in (settings.company_details or "").replace("\n", "·").split("·") if p.strip()]

@@ -94,4 +94,4 @@ def send_notification(to: str, subject: str, message: str, link_path: str | None
     url = f"{settings.frontend_url.rstrip('/')}{link_path}" if link_path else None
     body = f"<p>{message}</p>"
     text = message + (f"\n{url}" if url else "")
-    send_email(to, subject, _build_html(subject, body, "Open in Fuorix" if url else None, url), text)
+    send_email(to, subject, _build_html(subject, body, "Open in avaialable.com" if url else None, url), text)
