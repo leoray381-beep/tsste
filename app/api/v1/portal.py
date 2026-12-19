@@ -16,9 +16,9 @@ from sqlalchemy import func
 from app.database import get_db
 from app.models import (
     Client as ClientModel, Project as ProjectModel, Task as TaskModel,
-    Milestone as MilestoneModel, Invoice as InvoiceModel, Quote as QuoteModel,
-    Agreement as AgreementModel, Notification as NotificationModel, User as UserModel,
-    Board as BoardModel, BoardMember as BoardMemberModel,
+    Milestone as MilestoneModel, Invoice as InvoiceModel, Payment as PaymentModel,
+    Quote as QuoteModel, Agreement as AgreementModel, Notification as NotificationModel,
+    User as UserModel, Board as BoardModel, BoardMember as BoardMemberModel,
 )
 from app.api.deps import get_portal_user
 from app.services.activity_service import log_activity, notifications_updated_this_request, tasks_updated_this_request
@@ -52,11 +52,27 @@ class PortalProject(BaseModel):
     end_date: Optional[str] = None
     total_tasks: int = 0
     percent_done: int = 0
+    budget: Optional[Decimal] = None
+    currency: str = "USD"
+    invoiced_total: Decimal = Decimal("0")
+    paid_total: Decimal = Decimal("0")
+    balance_due: Decimal = Decimal("0")
+
+
+class PortalPayment(BaseModel):
+    invoice_number: str
+    amount: Decimal
+    currency: str
+    paid_at: str
+    reference: Optional[str] = None
 
 
 class PortalProjectDetail(PortalProject):
+    description: Optional[str] = None
     milestones: list[PortalMilestone] = []
     tasks: list[PortalTask] = []
+    invoices: list[PortalInvoice] = []
+    payments: list[PortalPayment] = []
 
 
 class PortalInvoice(BaseModel):
@@ -111,13 +127,27 @@ def _client_status(s: str) -> str:
 
 
 def _project_summary(db: Session, p: ProjectModel) -> PortalProject:
+    from app.api.v1.finance import paid_total_for
     total = db.query(func.count(TaskModel.id)).filter(TaskModel.project_id == p.id).scalar() or 0
     done = db.query(func.count(TaskModel.id)).filter(TaskModel.project_id == p.id, TaskModel.status == "done").scalar() or 0
+    invs = db.query(InvoiceModel).filter(
+        InvoiceModel.project_id == p.id,
+        InvoiceModel.status != "draft",
+    ).order_by(InvoiceModel.created_at.desc()).all()
+    invoiced_total = sum((i.amount or Decimal("0") for i in invs), Decimal("0"))
+    paid_total = sum((paid_total_for(db, i.id) for i in invs), Decimal("0"))
+    currency = invs[0].currency if invs else "USD"
+    balance_due = max(Decimal("0"), invoiced_total - paid_total)
     return PortalProject(
         id=p.id, name=p.name, status=p.status or "active",
         start_date=str(p.start_date) if p.start_date else None,
         end_date=str(p.end_date) if p.end_date else None,
         total_tasks=total, percent_done=round(done * 100 / total) if total else 0,
+        budget=p.budget,
+        currency=currency,
+        invoiced_total=invoiced_total,
+        paid_total=paid_total,
+        balance_due=balance_due,
     )
 
 
@@ -178,8 +208,24 @@ def project_detail(project_id: UUID, db: Session = Depends(get_db), user: UserMo
     tasks = db.query(TaskModel).filter(TaskModel.project_id == p.id).order_by(
         TaskModel.status, TaskModel.order_index, TaskModel.created_at
     ).limit(200).all()
+    from app.api.v1.finance import paid_total_for, _apply_overdue
+    inv_rows = db.query(InvoiceModel).filter(
+        InvoiceModel.project_id == p.id,
+        InvoiceModel.status != "draft",
+    ).order_by(InvoiceModel.created_at.desc()).all()
+    _apply_overdue(db, inv_rows)
+    inv_by_id = {i.id: i for i in inv_rows}
+    pay_rows = (
+        db.query(PaymentModel)
+        .filter(PaymentModel.invoice_id.in_(list(inv_by_id.keys())))
+        .order_by(PaymentModel.paid_at.desc(), PaymentModel.created_at.desc())
+        .all()
+        if inv_by_id
+        else []
+    )
     return PortalProjectDetail(
         **summary.model_dump(),
+        description=p.description,
         milestones=pms,
         tasks=[
             PortalTask(
@@ -187,6 +233,26 @@ def project_detail(project_id: UUID, db: Session = Depends(get_db), user: UserMo
                 due_date=str(t.due_date) if t.due_date else None,
             )
             for t in tasks
+        ],
+        invoices=[
+            PortalInvoice(
+                id=i.id, number=i.number, amount=i.amount, currency=i.currency, status=i.status,
+                issued_at=str(i.issued_at) if i.issued_at else None,
+                due_date=str(i.due_date) if i.due_date else None,
+                paid_total=paid_total_for(db, i.id),
+            )
+            for i in inv_rows
+        ],
+        payments=[
+            PortalPayment(
+                invoice_number=inv_by_id[pay.invoice_id].number,
+                amount=pay.amount,
+                currency=inv_by_id[pay.invoice_id].currency,
+                paid_at=str(pay.paid_at),
+                reference=pay.reference,
+            )
+            for pay in pay_rows
+            if pay.invoice_id in inv_by_id
         ],
     )
 
