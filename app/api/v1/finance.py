@@ -323,6 +323,81 @@ def create_payment(
     return pay
 
 
+def _contract_context(db: Session, inv: InvoiceModel, *, prior_only: bool = False) -> tuple[Decimal | None, Decimal, Decimal]:
+    """Return (contract_total, other_invoiced, other_paid) for a quote- or project-linked invoice."""
+    from app.models import Quote
+    contract_total: Decimal | None = None
+    qry = db.query(InvoiceModel)
+    if inv.quote_id:
+        q = db.query(Quote).filter(Quote.id == inv.quote_id).first()
+        if q and q.total:
+            contract_total = q.total
+        qry = qry.filter(InvoiceModel.quote_id == inv.quote_id)
+    elif inv.project_id:
+        p = db.query(ProjectModel).filter(ProjectModel.id == inv.project_id).first()
+        if p and p.budget:
+            contract_total = p.budget
+        qry = qry.filter(InvoiceModel.project_id == inv.project_id)
+    else:
+        return None, Decimal("0"), Decimal("0")
+
+    if prior_only:
+        qry = qry.filter(InvoiceModel.id != inv.id, InvoiceModel.created_at < inv.created_at)
+    rows = qry.all()
+    invoiced = sum((r.amount or Decimal("0") for r in rows), Decimal("0"))
+    paid = sum((paid_total_for(db, r.id) for r in rows), Decimal("0"))
+    return contract_total, invoiced, paid
+
+
+@router.post("/invoices/{invoice_id}/bill-remaining", response_model=InvoiceResponse, status_code=status.HTTP_201_CREATED)
+def bill_remaining_invoice(
+    invoice_id: UUID,
+    db: Session = Depends(get_db),
+    user=Depends(require_permission("finance:write")),
+    permissions=Depends(get_user_permissions),
+    team_ids=Depends(get_user_team_ids),
+    manager_scope=Depends(get_manager_scope_user_ids),
+):
+    """Create a draft invoice for the un-invoiced remainder of the linked quote or project budget."""
+    inv = db.query(InvoiceModel).filter(InvoiceModel.id == invoice_id).first()
+    if not inv or not _can_access_invoice_client(inv.client_id, db, team_ids, "admin:all" in permissions, manager_scope):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+    contract_total, already_invoiced, _ = _contract_context(db, inv, prior_only=False)
+    if contract_total is None or contract_total <= Decimal("0"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invoice is not linked to a quote or project with a budget")
+    remaining = (contract_total - already_invoiced).quantize(Decimal("0.01"))
+    if remaining <= Decimal("0"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Full quote/project amount is already invoiced")
+
+    new_inv = InvoiceModel(
+        client_id=inv.client_id,
+        project_id=inv.project_id,
+        quote_id=inv.quote_id,
+        number=generate_invoice_number(db),
+        amount=remaining,
+        currency=inv.currency,
+        status="draft",
+        issued_at=date.today(),
+        bank_name=inv.bank_name,
+        account_title=inv.account_title,
+        account_number=inv.account_number,
+    )
+    db.add(new_inv)
+    db.flush()
+    desc = f"Remaining balance (Total {contract_total} {inv.currency}, less prior invoiced {already_invoiced} {inv.currency})"
+    db.add(InvoiceItemModel(
+        invoice_id=new_inv.id,
+        description=desc[:500],
+        quantity=Decimal("1"),
+        unit_price=remaining,
+        position=0,
+    ))
+    log_activity(db, user.id, "invoice_created", "invoice", new_inv.id, details=f"Remaining invoice #{new_inv.number}: {remaining} {new_inv.currency}")
+    db.commit()
+    db.refresh(new_inv)
+    return _invoice_out(db, new_inv)
+
+
 def _invoice_pdf_bytes(db: Session, inv: InvoiceModel) -> bytes:
     from app.services.pdf_service import build_invoice_pdf
     from app.models import TimeEntry, Quote
@@ -330,7 +405,11 @@ def _invoice_pdf_bytes(db: Session, inv: InvoiceModel) -> bytes:
     project = db.query(ProjectModel).filter(ProjectModel.id == inv.project_id).first() if inv.project_id else None
     entries = db.query(TimeEntry).filter(TimeEntry.invoice_id == inv.id).order_by(TimeEntry.work_date).all()
     quote = db.query(Quote).filter(Quote.id == inv.quote_id).first() if inv.quote_id else None
-    return build_invoice_pdf(inv, client, project, entries, quote, paid_total_for(db, inv.id))
+    contract_total, prior_invoiced, _ = _contract_context(db, inv, prior_only=True)
+    return build_invoice_pdf(
+        inv, client, project, entries, quote, paid_total_for(db, inv.id),
+        contract_total=contract_total, prior_invoiced=prior_invoiced,
+    )
 
 
 @router.get("/invoices/{invoice_id}/pdf")

@@ -92,7 +92,16 @@ class _BrandedPDF(FPDF):
         self.cell(46, 8, _txt(value), align="R", new_x="LMARGIN", new_y="NEXT")
 
 
-def build_invoice_pdf(invoice, client, project, time_entries, quote, paid_total: Decimal) -> bytes:
+def build_invoice_pdf(
+    invoice,
+    client,
+    project,
+    time_entries,
+    quote,
+    paid_total: Decimal,
+    contract_total: Decimal | None = None,
+    prior_invoiced: Decimal = Decimal("0"),
+) -> bytes:
     pdf = _BrandedPDF("INVOICE")
     pdf.add_page()
 
@@ -169,6 +178,9 @@ def build_invoice_pdf(invoice, client, project, time_entries, quote, paid_total:
         pdf.items_table(["Description", "Amount"], [140, 46], [["Professional services", f"{invoice.amount}"]])
 
     pdf.ln(2)
+    if contract_total is not None and prior_invoiced > 0:
+        pdf.total_line(f"Quoted / Project total ({invoice.currency})", f"{contract_total}", bold=False)
+        pdf.total_line(f"Less: Advance / prior invoiced ({invoice.currency})", f"-{prior_invoiced}", bold=False)
     pdf.total_line(f"Total ({invoice.currency})", f"{invoice.amount}")
     if invoice.fx_currency and invoice.fx_rate:
         converted = (invoice.amount * invoice.fx_rate).quantize(Decimal("0.01"))
