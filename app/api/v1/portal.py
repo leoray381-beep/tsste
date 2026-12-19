@@ -158,7 +158,8 @@ def _project_summary(db: Session, p: ProjectModel) -> PortalProject:
     invoiced_total = sum((i.amount or Decimal("0") for i in invs), Decimal("0"))
     paid_total = sum((paid_total_for(db, i.id) for i in invs), Decimal("0"))
     currency = invs[0].currency if invs else "INR"
-    balance_due = max(Decimal("0"), invoiced_total - paid_total)
+    total_target = p.budget if (p.budget is not None and p.budget > invoiced_total) else invoiced_total
+    balance_due = max(Decimal("0"), total_target - paid_total)
     return PortalProject(
         id=p.id, name=p.name, status=p.status or "active",
         pipeline_stage=p.pipeline_stage or "lead",
