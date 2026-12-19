@@ -65,5 +65,5 @@ class InvoiceFromTimeRequest(BaseModel):
     date_to: Optional[date] = None
     hourly_rate: Optional[Decimal] = None  # fallback when entries and project define none
     number: Optional[str] = None
-    currency: str = "USD"
+    currency: str = "INR"
     due_date: Optional[date] = None

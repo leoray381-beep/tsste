@@ -26,7 +26,7 @@ class QuoteCreate(BaseModel):
     title: str
     client_id: Optional[UUID] = None
     lead_id: Optional[UUID] = None
-    currency: str = "USD"
+    currency: str = "INR"
     valid_until: Optional[date] = None
     terms: Optional[str] = None
     items: list[QuoteItemIn] = []

@@ -24,7 +24,7 @@ class InvoiceBase(BaseModel):
     project_id: Optional[UUID] = None
     number: str
     amount: Decimal
-    currency: str = "USD"
+    currency: str = "INR"
     status: str = "draft"
     due_date: Optional[date] = None
     issued_at: Optional[date] = None

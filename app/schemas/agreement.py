@@ -21,7 +21,7 @@ class AgreementCreate(BaseModel):
     effective_date: Optional[date] = None
     valid_until: Optional[date] = None
     contract_value: Optional[Decimal] = None
-    currency: str = "USD"
+    currency: str = "INR"
     clauses: list[ClauseIn] = []
 
 

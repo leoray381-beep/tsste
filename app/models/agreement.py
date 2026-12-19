@@ -23,7 +23,7 @@ class Agreement(Base):
     effective_date = Column(Date)
     valid_until = Column(Date)  # signature deadline while sent
     contract_value = Column(Numeric(14, 2))
-    currency = Column(String(3), nullable=False, default="USD", server_default="USD")
+    currency = Column(String(3), nullable=False, default="INR", server_default="INR")
     clauses = Column(JSONB, nullable=False, default=list, server_default="[]")  # [{heading, body}] — snapshot, template edits never touch existing agreements
     accepted_at = Column(DateTime(timezone=True))
     accepted_by_name = Column(String(255))

@@ -14,7 +14,7 @@ class Invoice(Base):
     project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"))
     number = Column(String(64), unique=True, nullable=False)
     amount = Column(Numeric(14, 2), nullable=False)
-    currency = Column(String(3), default="USD")
+    currency = Column(String(3), default="INR")
     status = Column(String(32), default="draft")  # draft, sent, paid, overdue
     due_date = Column(Date)
     issued_at = Column(Date)
@@ -69,7 +69,7 @@ class Expense(Base):
     description = Column(String(255), nullable=False)
     category = Column(String(32), nullable=False, default="other", server_default="other")  # office, commission, salary, software, travel, other
     amount = Column(Numeric(14, 2), nullable=False)
-    currency = Column(String(3), default="PKR")
+    currency = Column(String(3), default="INR")
     expense_date = Column(Date)
     # Commission expenses: % of an invoice paid to whoever brought/did BD for the project
     related_invoice_id = Column(UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="SET NULL"))
@@ -99,7 +99,7 @@ class RecurringExpense(Base):
     description = Column(String(255), nullable=False)
     category = Column(String(32), nullable=False, default="other", server_default="other")
     amount = Column(Numeric(14, 2), nullable=False)
-    currency = Column(String(3), nullable=False, default="PKR")
+    currency = Column(String(3), nullable=False, default="INR")
     frequency = Column(String(16), nullable=False, default="monthly", server_default="monthly")
     # Day of month the bill falls due (clamped to shorter months). Weekly bills ignore it.
     due_day = Column(Integer, nullable=False, default=1, server_default="1")

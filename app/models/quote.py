@@ -15,7 +15,7 @@ class Quote(Base):
     client_id = Column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="SET NULL"))
     lead_id = Column(UUID(as_uuid=True), ForeignKey("leads.id", ondelete="SET NULL"))
     status = Column(String(32), nullable=False, default="draft", server_default="draft")  # draft, sent, accepted, rejected, expired
-    currency = Column(String(3), nullable=False, default="USD", server_default="USD")
+    currency = Column(String(3), nullable=False, default="INR", server_default="INR")
     total = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")  # derived from items on write
     valid_until = Column(Date)
     terms = Column(Text)

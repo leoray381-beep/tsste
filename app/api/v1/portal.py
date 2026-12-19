@@ -54,7 +54,7 @@ class PortalProject(BaseModel):
     total_tasks: int = 0
     percent_done: int = 0
     budget: Optional[Decimal] = None
-    currency: str = "USD"
+    currency: str = "INR"
     invoiced_total: Decimal = Decimal("0")
     paid_total: Decimal = Decimal("0")
     balance_due: Decimal = Decimal("0")
@@ -157,7 +157,7 @@ def _project_summary(db: Session, p: ProjectModel) -> PortalProject:
     ).order_by(InvoiceModel.created_at.desc()).all()
     invoiced_total = sum((i.amount or Decimal("0") for i in invs), Decimal("0"))
     paid_total = sum((paid_total_for(db, i.id) for i in invs), Decimal("0"))
-    currency = invs[0].currency if invs else "USD"
+    currency = invs[0].currency if invs else "INR"
     balance_due = max(Decimal("0"), invoiced_total - paid_total)
     return PortalProject(
         id=p.id, name=p.name, status=p.status or "active",
