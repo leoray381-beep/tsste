@@ -48,6 +48,7 @@ class PortalProject(BaseModel):
     id: UUID
     name: str
     status: str
+    pipeline_stage: str = "lead"
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     total_tasks: int = 0
@@ -67,12 +68,32 @@ class PortalPayment(BaseModel):
     reference: Optional[str] = None
 
 
+class PortalClause(BaseModel):
+    heading: str
+    body: str
+
+
+class PortalAgreement(BaseModel):
+    id: UUID
+    number: str
+    title: str
+    status: str
+    effective_date: Optional[str] = None
+    valid_until: Optional[str] = None
+    contract_value: Optional[Decimal] = None
+    currency: str
+    clauses: list[PortalClause] = []
+    accepted_at: Optional[datetime] = None
+    accepted_by_name: Optional[str] = None
+
+
 class PortalProjectDetail(PortalProject):
     description: Optional[str] = None
     milestones: list[PortalMilestone] = []
     tasks: list[PortalTask] = []
     invoices: list[PortalInvoice] = []
     payments: list[PortalPayment] = []
+    agreements: list[PortalAgreement] = []
 
 
 class PortalInvoice(BaseModel):
@@ -140,6 +161,7 @@ def _project_summary(db: Session, p: ProjectModel) -> PortalProject:
     balance_due = max(Decimal("0"), invoiced_total - paid_total)
     return PortalProject(
         id=p.id, name=p.name, status=p.status or "active",
+        pipeline_stage=p.pipeline_stage or "lead",
         start_date=str(p.start_date) if p.start_date else None,
         end_date=str(p.end_date) if p.end_date else None,
         total_tasks=total, percent_done=round(done * 100 / total) if total else 0,
@@ -223,6 +245,11 @@ def project_detail(project_id: UUID, db: Session = Depends(get_db), user: UserMo
         if inv_by_id
         else []
     )
+    agreement_rows = db.query(AgreementModel).filter(
+        AgreementModel.project_id == p.id,
+        AgreementModel.client_id == user.client_id,
+        AgreementModel.status != "draft",
+    ).order_by(AgreementModel.created_at.desc()).all()
     return PortalProjectDetail(
         **summary.model_dump(),
         description=p.description,
@@ -254,6 +281,7 @@ def project_detail(project_id: UUID, db: Session = Depends(get_db), user: UserMo
             for pay in pay_rows
             if pay.invoice_id in inv_by_id
         ],
+        agreements=[_portal_agreement(a) for a in agreement_rows],
     )
 
 
@@ -438,25 +466,6 @@ def decline_quote(quote_id: UUID, db: Session = Depends(get_db), user: UserModel
 
 
 # ---------- service agreements ----------
-
-class PortalClause(BaseModel):
-    heading: str
-    body: str
-
-
-class PortalAgreement(BaseModel):
-    id: UUID
-    number: str
-    title: str
-    status: str
-    effective_date: Optional[str] = None
-    valid_until: Optional[str] = None
-    contract_value: Optional[Decimal] = None
-    currency: str
-    clauses: list[PortalClause] = []
-    accepted_at: Optional[datetime] = None
-    accepted_by_name: Optional[str] = None
-
 
 class AgreementAcceptIn(BaseModel):
     signer_name: str
