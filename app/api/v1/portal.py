@@ -645,3 +645,180 @@ async def upload_issue_attachment(
     log_activity(db, user.id, "client_issue_attachment", "task", task.id, details=f"Screenshot on issue: {original}")
     db.commit()
     return {"id": str(att.id), "filename": original}
+
+
+# ---------- Razorpay invoice payments (full, advance, or mid/partial) ----------
+
+class RazorpayConfigOut(BaseModel):
+    enabled: bool
+    key_id: Optional[str] = None
+
+
+class RazorpayOrderIn(BaseModel):
+    amount: Optional[Decimal] = None  # defaults to remaining balance if omitted
+
+
+class RazorpayOrderOut(BaseModel):
+    order_id: str
+    amount_subunits: int
+    amount: Decimal
+    currency: str
+    key_id: str
+    invoice_number: str
+    client_name: str
+    client_email: str
+
+
+class RazorpayVerifyIn(BaseModel):
+    razorpay_order_id: str
+    razorpay_payment_id: str
+    razorpay_signature: str
+    amount: Decimal
+
+
+@router.get("/razorpay-config", response_model=RazorpayConfigOut)
+def razorpay_config(user: UserModel = Depends(get_portal_user)):
+    from app.config import get_settings
+    s = get_settings()
+    enabled = bool((s.razorpay_key_id or "").strip() and (s.razorpay_key_secret or "").strip())
+    return RazorpayConfigOut(enabled=enabled, key_id=s.razorpay_key_id.strip() if enabled else None)
+
+
+def _own_payable_invoice(db: Session, user: UserModel, invoice_id: UUID) -> tuple[InvoiceModel, Decimal]:
+    from app.api.v1.finance import paid_total_for
+    inv = db.query(InvoiceModel).filter(
+        InvoiceModel.id == invoice_id,
+        InvoiceModel.client_id == user.client_id,
+        InvoiceModel.status != "draft",
+    ).first()
+    if not inv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+    already_paid = paid_total_for(db, inv.id)
+    remaining = inv.amount - already_paid
+    if inv.status == "paid" or remaining <= Decimal("0"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice is already paid")
+    return inv, remaining
+
+
+@router.post("/invoices/{invoice_id}/razorpay-order", response_model=RazorpayOrderOut)
+def create_razorpay_order(
+    invoice_id: UUID,
+    data: RazorpayOrderIn,
+    db: Session = Depends(get_db),
+    user: UserModel = Depends(get_portal_user),
+):
+    import httpx
+    from app.config import get_settings
+    s = get_settings()
+    key_id = (s.razorpay_key_id or "").strip()
+    key_secret = (s.razorpay_key_secret or "").strip()
+    if not key_id or not key_secret:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Online payments are not configured")
+
+    inv, remaining = _own_payable_invoice(db, user, invoice_id)
+    pay_amount = (data.amount if data.amount is not None else remaining).quantize(Decimal("0.01"))
+    if pay_amount <= Decimal("0"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Payment amount must be greater than 0")
+    if pay_amount > remaining:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Amount exceeds remaining balance ({remaining} {inv.currency})")
+
+    subunits = int((pay_amount * 100).to_integral_value())
+    try:
+        resp = httpx.post(
+            "https://api.razorpay.com/v1/orders",
+            auth=(key_id, key_secret),
+            json={
+                "amount": subunits,
+                "currency": (inv.currency or "INR").upper(),
+                "receipt": inv.number[:40],
+                "notes": {"invoice_id": str(inv.id), "invoice_number": inv.number},
+            },
+            timeout=15.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not reach Razorpay: {exc}")
+    if resp.status_code >= 400:
+        err_msg = resp.json().get("error", {}).get("description", resp.text) if resp.headers.get("content-type", "").startswith("application/json") else resp.text
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Razorpay error: {err_msg}")
+
+    order = resp.json()
+    client = db.query(ClientModel).filter(ClientModel.id == user.client_id).first()
+    return RazorpayOrderOut(
+        order_id=order["id"],
+        amount_subunits=subunits,
+        amount=pay_amount,
+        currency=(inv.currency or "INR").upper(),
+        key_id=key_id,
+        invoice_number=inv.number,
+        client_name=client.name if client else (user.full_name or ""),
+        client_email=user.email,
+    )
+
+
+@router.post("/invoices/{invoice_id}/razorpay-verify")
+def verify_razorpay_payment(
+    invoice_id: UUID,
+    data: RazorpayVerifyIn,
+    db: Session = Depends(get_db),
+    user: UserModel = Depends(get_portal_user),
+):
+    import hashlib
+    import hmac
+    from app.config import get_settings
+    from app.api.v1.finance import paid_total_for
+
+    s = get_settings()
+    key_secret = (s.razorpay_key_secret or "").strip()
+    if not key_secret:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Online payments are not configured")
+
+    expected = hmac.new(
+        key_secret.encode("utf-8"),
+        f"{data.razorpay_order_id}|{data.razorpay_payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected, data.razorpay_signature):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid payment signature")
+
+    inv = db.query(InvoiceModel).filter(
+        InvoiceModel.id == invoice_id,
+        InvoiceModel.client_id == user.client_id,
+        InvoiceModel.status != "draft",
+    ).first()
+    if not inv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+
+    # Idempotent: avoid double-recording on retries
+    existing = db.query(PaymentModel).filter(
+        PaymentModel.invoice_id == inv.id,
+        PaymentModel.reference == data.razorpay_payment_id,
+    ).first()
+    if existing:
+        return {"status": "ok", "invoice_status": inv.status, "paid_total": str(paid_total_for(db, inv.id))}
+
+    already_paid = paid_total_for(db, inv.id)
+    remaining = inv.amount - already_paid
+    pay_amount = data.amount.quantize(Decimal("0.01"))
+    if pay_amount <= Decimal("0") or pay_amount > remaining:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid payment amount")
+
+    pay = PaymentModel(
+        invoice_id=inv.id,
+        amount=pay_amount,
+        paid_at=date.today(),
+        reference=data.razorpay_payment_id,
+    )
+    db.add(pay)
+    db.flush()
+    if already_paid + pay_amount >= inv.amount:
+        inv.status = "paid"
+    log_activity(
+        db,
+        user.id,
+        "payment_created",
+        "payment",
+        pay.id,
+        details=f"Razorpay payment: {pay.amount} {inv.currency} on invoice #{inv.number} ({data.razorpay_payment_id})",
+    )
+    db.commit()
+    return {"status": "ok", "invoice_status": inv.status, "paid_total": str(already_paid + pay_amount)}

@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     # Seconds a webhook timestamp may lag before it is rejected as a replay.
     calendly_webhook_tolerance_seconds: int = 300
 
+    # Razorpay payment gateway (optional). Leave empty to hide "Pay Now" in the client portal.
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+
     # Claude connector (remote MCP). Off unless MCP_ENABLED=true.
     #   MCP_PUBLIC_URL      public base URL of the app (issuer), e.g. https://app.fuorix.com;
     #                       the MCP endpoint is <MCP_PUBLIC_URL>/mcp
