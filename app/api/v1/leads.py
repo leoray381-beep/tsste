@@ -596,7 +596,7 @@ def submit_website_lead(data: PublicLeadIn, request: Request, db: Session = Depe
                 message=f"{company} ({name}) submitted a project inquiry via avaialable.com",
                 link="/leads",
                 type="lead",
-                reference_id=lead.id,
+                reference_id=None,
             ))
             email_service.send_notification(
                 u.email,
