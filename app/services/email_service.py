@@ -53,8 +53,9 @@ def _send(to: str, subject: str, html: str, text: str, attachments: list[tuple] 
         if delay:
             time.sleep(delay)
         try:
-            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
-                if settings.smtp_tls:
+            smtp_cls = smtplib.SMTP_SSL if settings.smtp_port == 465 else smtplib.SMTP
+            with smtp_cls(settings.smtp_host, settings.smtp_port, timeout=15) as server:
+                if settings.smtp_port != 465 and settings.smtp_tls:
                     server.starttls()
                 if settings.smtp_user:
                     server.login(settings.smtp_user, settings.smtp_password)
