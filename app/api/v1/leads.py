@@ -1,7 +1,9 @@
 """Leads API: CRUD and convert-to-client. Lead managers see team leads; sales members see own only."""
 from uuid import UUID
 from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import or_, and_
 from app.database import get_db
@@ -504,3 +506,104 @@ def get_lead_timeline(
 
     items.sort(key=lambda x: x.occurred_at, reverse=True)
     return items
+
+
+# ---------- Public website inquiry -> Lead ----------
+
+public_router = APIRouter(prefix="/public", tags=["leads-public"])
+
+
+class PublicLeadIn(BaseModel):
+    contact_name: str
+    contact_email: EmailStr
+    company_name: Optional[str] = None
+    contact_phone: Optional[str] = None
+    project_type: Optional[str] = None
+    budget: Optional[str] = None
+    message: Optional[str] = None
+    website_hp: Optional[str] = None  # honeypot
+
+
+@public_router.post("/leads")
+def submit_website_lead(data: PublicLeadIn, request: Request, db: Session = Depends(get_db)):
+    """Unauthenticated website contact/project inquiry form. Creates a new Lead with source='website'."""
+    from app.core.rate_limit import FailureRateLimiter
+    from app.models import Notification as NotificationModel, Role, UserRole
+    from app.services.activity_service import notifications_updated_this_request
+    from app.services import email_service
+
+    # Honeypot spam trap
+    if (data.website_hp or "").strip():
+        return {"ok": True, "message": "Thank you! Our team will reach out shortly."}
+
+    # Simple per-IP rate limit (max 10 submissions per 15 min)
+    ip = request.client.host if request.client else "unknown"
+    if not hasattr(submit_website_lead, "_limiter"):
+        submit_website_lead._limiter = FailureRateLimiter(max_failures=10, window_seconds=900)
+    limiter = submit_website_lead._limiter
+    if limiter.retry_after(ip) > 0:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many inquiries. Please try again later.")
+    limiter.record_failure(ip)
+
+    name = data.contact_name.strip()
+    if not name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Name is required")
+
+    company = (data.company_name or "").strip() or name
+    note_parts = []
+    if data.project_type and data.project_type.strip():
+        note_parts.append(f"Project type: {data.project_type.strip()}")
+    if data.budget and data.budget.strip():
+        note_parts.append(f"Estimated budget: {data.budget.strip()}")
+    if data.message and data.message.strip():
+        note_parts.append(f"Details:\n{data.message.strip()}")
+
+    lead = LeadModel(
+        company_name=company[:255],
+        contact_name=name[:255],
+        contact_email=str(data.contact_email).strip().lower()[:255],
+        contact_phone=(data.contact_phone or "").strip()[:64] or None,
+        source="website",
+        status="new",
+        notes="\n".join(note_parts) or None,
+        last_contact_at=datetime.now(timezone.utc),
+    )
+    db.add(lead)
+    db.flush()
+
+    db.add(LeadInteraction(
+        lead_id=lead.id,
+        type="note",
+        summary=f"Website inquiry from {name}" + (f" ({data.project_type.strip()})" if data.project_type else ""),
+        details=lead.notes,
+        occurred_at=datetime.now(timezone.utc),
+    ))
+
+    # Notify admins and sales / solutions_engineer users
+    notify_roles = db.query(Role.id).filter(Role.name.in_(["admin", "sales", "solutions_engineer"])).all()
+    role_ids = [r[0] for r in notify_roles]
+    if role_ids:
+        user_ids = [
+            uid for (uid,) in db.query(UserRole.user_id).filter(UserRole.role_id.in_(role_ids)).distinct().all()
+        ]
+        recipients = db.query(User).filter(User.id.in_(user_ids), User.is_active == True).all() if user_ids else []
+        for u in recipients:
+            db.add(NotificationModel(
+                user_id=u.id,
+                title="New website lead",
+                message=f"{company} ({name}) submitted a project inquiry via avaialable.com",
+                link="/leads",
+                type="lead",
+                reference_id=lead.id,
+            ))
+            email_service.send_notification(
+                u.email,
+                f"New website lead: {company}",
+                f"{name} ({lead.contact_email}) submitted a project inquiry on avaialable.com.\n\n{lead.notes or ''}",
+                "/leads",
+            )
+        if recipients:
+            notifications_updated_this_request.set(True)
+
+    db.commit()
+    return {"ok": True, "id": str(lead.id), "message": "Thank you! Our team will reach out shortly."}
